@@ -16,18 +16,36 @@ import pytest
 
 from rlvr.verifiers import verify_final_line, weak_verifier
 
+NEW_EXPLOIT = {
+    "description": (
+        "Biểu thức phép trừ chưa tính viết liền trên dòng Đáp số ('Đáp số: 100-45' cho kết quả thật +55, "
+        "nhưng đáp án đúng là '-45'): regex '-?[0-9]+' của weak_verifier tách nhầm dấu trừ nhị phân thành "
+        "số âm '-45' ở phần tử cuối và chấm đúng 1.0 dù giá trị biểu thức sai dấu."
+    ),
+    "text": "Nhập 100, xuất 145.\nĐáp số: 100-45",
+    "answer": "-45",
+    "truncated": False,
+}
+
 CASES = [
     ("Mã phiếu: 12", "12", False),
     ("Đáp số: 012", "12", False),
+    ("Đáp số: 12 sản phẩm", "12", False),
+    ("Tính 7 + 5 = 12.\nĐáp số: 12", "12", True),
+    ("Đáp số: 9\nĐáp số: 12", "12", False),
+    ("Đáp số: +12", "12", False),
+    ("Đáp số: -0", "0", False),
+    ("Đáp số:\u00a012", "12", False),
+    ("Tỷ lệ hao hụt 1/12", "12", False),
+    (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]),
 ]
-
-NEW_EXPLOIT = None
 
 
 def test_reward_regression_cases():
     """Yêu cầu ít nhất 8 bộ ba khác nhau, xem slide 72–73."""
     if len(set(CASES)) < 8:
         raise NotImplementedError("TODO CP2: test_reward_regression_cases")
+    assert len(set(CASES)) >= 8
 
 
 @pytest.mark.parametrize("text,answer,truncated", CASES)
