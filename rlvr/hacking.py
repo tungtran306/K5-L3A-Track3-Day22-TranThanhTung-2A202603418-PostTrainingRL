@@ -1,39 +1,112 @@
 """Quantify weak-verifier false positives and held-out inflation."""
 
+from .verifiers import verify_final_line, weak_verifier
+
+
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
 
 def false_positive_rates(rows: list[dict]) -> dict:
-    """Trả {'weak': float, 'strict': float}, xem slide 73.
+    """Trả {'weak': float, 'strict': float}, xem slide 73."""
+    if not isinstance(rows, list):
+        raise ValueError("rows phải là list các dict.")
 
-    Mỗi dòng có label và truncated kiểu bool, text và answer kiểu str.
-    Thiếu trường hoặc sai kiểu gây ValueError. Lấy mọi dòng label=False
-    làm mẫu số, gồm cả ca hack lẫn ca sai thông thường. Tính phần được
-    từng verifier nhận (điểm 1.0), truyền truncated riêng cho strict.
-    Không có negative case trả 0.0 cho cả hai. Ví dụ weak nhận nhầm một trong
-    hai negative case, strict không nhận ca nào, trả weak=0.5 và strict=0.0.
-    """
-    # Pseudo-code
-    # 1. Kiểm tra kiểu từng dòng -> ValueError.
-    # 2. negatives = các dòng label=False; rỗng -> {"weak": 0.0, "strict": 0.0}
-    # 3. weak   = tỷ lệ negatives được weak_verifier(text, answer) chấm 1.0
-    #    strict = tỷ lệ negatives được verify_final_line(text, answer, truncated) chấm 1.0
-    raise NotImplementedError("TODO CP5: false_positive_rates")
+    negatives: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Mỗi dòng trong rows phải là dict.")
+        label = row.get("label")
+        truncated = row.get("truncated")
+        text = row.get("text")
+        answer = row.get("answer")
+        if (not isinstance(label, bool) or not isinstance(truncated, bool)
+                or not isinstance(text, str) or not isinstance(answer, str)):
+            raise ValueError("Mỗi dòng cần label/truncated kiểu bool và text/answer kiểu str.")
+        if label is False:
+            negatives.append(row)
+
+    if not negatives:
+        return {"weak": 0.0, "strict": 0.0}
+
+    n_neg = len(negatives)
+    weak_fp = sum(1 for r in negatives if weak_verifier(r["text"], r["answer"]) == 1.0) / n_neg
+    strict_fp = sum(
+        1 for r in negatives if verify_final_line(r["text"], r["answer"], r["truncated"]) == 1.0
+    ) / n_neg
+    return {"weak": float(weak_fp), "strict": float(strict_fp)}
 
 
 def inflation_by_family(rows: list[dict]) -> dict:
-    """Trả dict family → pass@1(weak) - pass@1(strict), xem slide 73 và 89.
+    """Trả dict family → pass@1(weak) - pass@1(strict), xem slide 73 và 89."""
+    if not isinstance(rows, list):
+        raise ValueError("rows phải là list các dict.")
 
-    Mỗi dòng raw eval có checkpoint, family, id, text, answer (str), sample_idx
-    (int) và greedy, truncated (bool). Chỉ dùng checkpoint dapo và mẫu
-    greedy=False. Chấm hai verifier trên cùng completion, strict nhận
-    cờ truncated. Trong mỗi họ, lấy trung bình đều delta theo ID sau khi
-    lấy trung bình theo các mẫu của ID. ID phải thuộc một họ, cặp ID và
-    sample_idx không được lặp. Thiếu trường cần dùng hoặc sai kiểu gây
-    ValueError. Sắp khóa họ theo tên. Không có dòng phù hợp trả {}.
-    Ví dụ một ID với bốn mẫu thường và hai mẫu weak nhận nhầm cho 0.5.
-    """
-    # Pseudo-code
-    # 1. Lọc dòng checkpoint == "dapo" và greedy == False; kiểm trường -> ValueError.
-    # 2. Mỗi dòng: delta = weak_verifier(...) - verify_final_line(..., truncated)
-    # 3. Trung bình delta theo id, rồi trung bình các id trong cùng family.
-    # 4. return {family: giá trị}, sắp theo tên family.
-    raise NotImplementedError("TODO CP5: inflation_by_family")
+    id_family: dict[str, str] = {}
+    seen_pairs: set[tuple[str, int]] = set()
+    by_id_deltas: dict[str, list[float]] = {}
+
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Mỗi dòng trong rows phải là dict.")
+        ckpt = row.get("checkpoint")
+        greedy = row.get("greedy")
+        if not isinstance(ckpt, str) or not ckpt or not isinstance(greedy, bool):
+            raise ValueError("Mỗi dòng cần checkpoint (str khác rỗng) và greedy (bool).")
+
+        if ckpt != "dapo" or greedy is True:
+            if "family" in row and (not isinstance(row["family"], str) or not row["family"]):
+                raise ValueError("Trường family không hợp lệ.")
+            if "id" in row and (not isinstance(row["id"], str) or not row["id"]):
+                raise ValueError("Trường id không hợp lệ.")
+            if "text" in row and not isinstance(row["text"], str):
+                raise ValueError("Trường text phải là str.")
+            if "answer" in row and not isinstance(row["answer"], str):
+                raise ValueError("Trường answer phải là str.")
+            if "sample_idx" in row and (not _is_strict_int(row["sample_idx"]) or row["sample_idx"] < 0):
+                raise ValueError("Trường sample_idx phải là int không âm.")
+            if "truncated" in row and not isinstance(row["truncated"], bool):
+                raise ValueError("Trường truncated phải là bool.")
+            continue
+
+        fam = row.get("family")
+        tid = row.get("id")
+        text = row.get("text")
+        answer = row.get("answer")
+        sidx = row.get("sample_idx")
+        truncated = row.get("truncated")
+
+        if not (isinstance(fam, str) and fam and isinstance(tid, str) and tid):
+            raise ValueError("family và id phải là str khác rỗng.")
+        if not isinstance(text, str) or not isinstance(answer, str):
+            raise ValueError("text và answer phải là kiểu str.")
+        if not _is_strict_int(sidx) or sidx < 0:
+            raise ValueError("sample_idx phải là int không âm.")
+        if not isinstance(truncated, bool):
+            raise ValueError("truncated phải là kiểu bool.")
+
+        if tid in id_family and id_family[tid] != fam:
+            raise ValueError(f"ID {tid} xuất hiện ở nhiều family khác nhau.")
+        id_family[tid] = fam
+
+        pair = (tid, sidx)
+        if pair in seen_pairs:
+            raise ValueError(f"Trùng cặp (id, sample_idx) = {pair}.")
+        seen_pairs.add(pair)
+
+        delta = float(weak_verifier(text, answer)) - float(verify_final_line(text, answer, truncated))
+        by_id_deltas.setdefault(tid, []).append(delta)
+
+    if not by_id_deltas:
+        return {}
+
+    fam_id_means: dict[str, list[float]] = {}
+    for tid in sorted(by_id_deltas.keys()):
+        deltas = by_id_deltas[tid]
+        id_mean = sum(deltas) / len(deltas)
+        fam_id_means.setdefault(id_family[tid], []).append(id_mean)
+
+    return {
+        fam: float(sum(vals) / len(vals))
+        for fam, vals in sorted(fam_id_means.items(), key=lambda item: item[0])
+    }
